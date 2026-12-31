@@ -132,6 +132,14 @@ public abstract class WalkDialog extends TitleAreaDialog {
 	protected Button loadLogBtn;
 	protected Button skipToStartBtn;
 	protected Button SkipToEndBtn;
+	
+	//implementation attempt 1/4
+	protected Button playTraceBtn;
+	protected Button loadTraceBtn;
+	
+	protected static final int PLAY_TRACE_ID = IDialogConstants.CLIENT_ID;
+	protected static final int LOAD_TRACE_ID = IDialogConstants.CLIENT_ID + 1;
+	//-------------------------//
 
 	protected String logPath = "";
 
@@ -197,6 +205,14 @@ public abstract class WalkDialog extends TitleAreaDialog {
 		loadLogBtn = createButton(parent, IDialogConstants.OPEN_ID, "Load Log", true);
 		skipToStartBtn = createButton(parent, IDialogConstants.STOP_ID, "Skip to start", false);
 		SkipToEndBtn = createButton(parent, IDialogConstants.SKIP_ID, "Skip to end", false);
+		
+		//implementation attempt 1/4
+		playTraceBtn = createButton(parent, PLAY_TRACE_ID, "Play Trace", false);
+		loadTraceBtn = createButton(parent, LOAD_TRACE_ID, "Load Trace", false);
+		
+		getButton(PLAY_TRACE_ID).setEnabled(false);
+		//-------------------------//
+		
 		getButton(IDialogConstants.SKIP_ID).setEnabled(false);
 		getButton(IDialogConstants.STOP_ID).setEnabled(false);
 	}

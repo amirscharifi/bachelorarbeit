@@ -34,10 +34,15 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.SWT;
@@ -48,12 +53,14 @@ import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.widgets.FileDialog;
 import org.eclipse.swt.widgets.MessageBox;
 
+import net.sf.javabdd.BDD;
 import tau.smlab.syntech.richcontrollerwalker.SymbolicWalker;
 import tau.smlab.syntech.richcontrollerwalker.bdds.BddUtil;
 import tau.smlab.syntech.richcontrollerwalker.filters.FilterSummary;
 import tau.smlab.syntech.richcontrollerwalker.filters.FilterType;
 import tau.smlab.syntech.richcontrollerwalker.options.DisplayedOptions;
 import tau.smlab.syntech.richcontrollerwalker.options.IOptionsReply;
+import tau.smlab.syntech.richcontrollerwalker.testplan.TestPlanReader;
 import tau.smlab.syntech.richcontrollerwalker.ui.dialogs.SmartFilterDialog;
 import tau.smlab.syntech.richcontrollerwalker.ui.dialogs.VarsDialog;
 import tau.smlab.syntech.richcontrollerwalker.ui.dialogs.VarsTable.DisplayVar;
@@ -70,6 +77,7 @@ import tau.smlab.syntech.ui.extension.console.ConsolePrinter;
 import tau.smlab.syntech.ui.extension.SyntechAction;
 
 public class ControllerWalkerAction extends SyntechAction<ControllerWalkerActionsID> {
+	
 	// dialog;
 	@Override
 	public String getPluginName() {
@@ -95,6 +103,24 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 		// create a new Symbolic Rich Controller Walker instance
 		SymbolicWalker sw = createNewSymbolicWalker(PreferencePage.getPreferences(),
 				modulesPlayedByUser.toUserModule());
+		
+		//---------- attempt 4 -------------//
+		/*
+		try {
+			BDD result = TestPlanReader.toBDD("carA = true & carB = false");
+			sw.doEnvStep(result, false);
+			
+			result.free();
+		} catch (IOException e) {
+			// TODO Auto-generated catch block
+			e.printStackTrace();
+		} catch (CoreException e) {
+			// TODO Auto-generated catch block
+			e.printStackTrace();
+		};
+		*/
+		//----------------------------------//
+		
 
 		if (sw.isDeadlock()) {
 			MessageDialog.openInformation(shell, PLUGIN_NAME,
@@ -105,6 +131,19 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 
 		WalkDialog dialog = new WalkDialog(shell, "Rich Controller Walker") {
 			private String loadedLogFile;
+			
+			//---------- attempt 4 -----------//
+			String loadedTrace = new String();
+			
+			List<Map<String,Object>> loadedTests = null;
+			Set<String> failedTests = new LinkedHashSet<>();
+			
+			int resumeTest = -1; 
+			int resumeStep = 0;
+			
+			Map<Integer, String> autoBreakpoints = new HashMap<>();
+			//--------------------------------//
+			
 			private final DDFilterHelper ddFltrHelper = new DDFilterHelper();
 			protected final IVarConfiguration varConfig = new VarConfiguration();
 			DisplayedOptions dispOpts;
@@ -132,6 +171,12 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 					break;
 				case IDialogConstants.STOP_ID:
 					skipToStart();
+					break;
+				case PLAY_TRACE_ID:
+					playTrace();
+					break;
+				case LOAD_TRACE_ID:
+					openTracePressed();
 					break;
 				}
 			}
@@ -171,8 +216,15 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 				loadMoreStepsBtn.setEnabled(hasMoreOptions());
 				stepBackButton.setEnabled(sw.canStepBack());
 				getButton(IDialogConstants.SKIP_ID).setEnabled(mode.isGuided() && !sw.isRouteEnd());
+				
+				//implementation attempt 1/4
+				getButton(PLAY_TRACE_ID).setEnabled(mode.isFree() && loadedTests != null && !loadedTests.isEmpty() && !sw.isUserBoth());
+				getButton(LOAD_TRACE_ID).setEnabled(mode.isFree());
+				
+				nextButton.setEnabled(hasActiveTrace() ||(!sw.isDeadlock() && selectedOptionIndex >= 0)); // Todo: recheck
+				//------------------------//
+				
 				getButton(IDialogConstants.STOP_ID).setEnabled(mode.isGuided() && !sw.isRouteStart());
-				nextButton.setEnabled(!sw.isDeadlock() && selectedOptionIndex >= 0); // Todo: recheck
 				genLogBtn.setSelection(sw.isGeneratingLog());
 				genLoglabel.setText(sw.isGeneratingLog() ? "Writing log to: " + sw.getLogFileName() : "");
 				genLoglabel.getParent().layout();
@@ -221,6 +273,17 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 				switch (mode) {
 				case FREE:
 					modeLabelText += "\nUser plays: " + sw.getUser() + ".";
+					
+					if(hasActiveTrace() && resumeTest < loadedTests.size()) {
+						Map<String, Object> test = loadedTests.get(resumeTest);
+						String name = TestPlanReader.getName(test);
+						String kind = String.valueOf(test.get("kind"));
+						int total = TestPlanReader.traceToExpression(test).size();
+						
+						modeLabelText += "\nNext trace step: " + name + " (" + kind +" ), step "
+								+ (resumeStep+1) + "/" + total;
+					}
+					
 					break;
 				case LOG:
 					modeLabelText += "\nWalking on log file: " + loadedLogFile + ".";
@@ -248,6 +311,15 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 
 			@Override
 			protected void okPressed() {
+				
+				//-------------------------------------//
+				if(hasActiveTrace()) {
+					nextTraceStep();
+					return;
+				}
+				
+				//-------------------------------------//
+				
 				if (possibleStepsSWT.getSelection().length > 0) {
 					selectedOptionIndex = possibleStepsSWT.getSelectionIndex(); // TODO: is this still necessary?
 				}
@@ -267,13 +339,31 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 				updateBreakpoints();
 				checkAndHandleDeadlock();
 				updateConsoleArea();
+				
+				//--------attempt 4--------//
+				resumeTest = -1;
+				resumeStep = 0;
+				//-------------------------//
 			}
 
 			protected void backPressed() { // Step back
 				// clear the prints which have been generated by the recent steps
+				
+				boolean followTrace = hasActiveTrace() && resumeStep > 0;
+				
 				processAndUpdateOptions(sw.stepBack());
 				updateUI();
 				updateBreakpoints();
+				
+				//--------attempt 4--------//
+				if(followTrace) {
+					setResume(resumeTest, resumeStep -1);
+				}else {
+					setResume(-1, 0);
+				}
+				
+				updateUI();
+				//-------------------------//
 			}
 
 			protected void resetSteps() {
@@ -285,10 +375,16 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 				processAndUpdateOptions(sw.reset());
 				updateUI();
 				updateBreakpoints();
+				
+				//--------attempt 4--------//
+				resumeTest = -1;
+				resumeStep = 0;
+				//-------------------------//
 			}
 
 			@Override
 			protected void cancelPressed() {
+				removeAutoBreakpoints();
 				sw.close();
 				setReturnCode(CANCEL);
 				close();
@@ -302,6 +398,11 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 					updateBreakpoints();
 					checkAndHandleDeadlock();
 					updateConsoleArea();
+					
+					//--------attempt 4--------//
+					resumeTest = -1;
+					resumeStep = 0;
+					//-------------------------//
 				} else {
 					FileDialog dlg = new FileDialog(getShell());
 					dlg.setFilterPath(sw.getWorkingDir());
@@ -313,6 +414,292 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 					}
 				}
 			}
+			
+			//------------- attempt 4 -------------------//
+			
+			private void refreshUI() {
+				updateUI();
+				updateBreakpoints();
+				updateConsoleArea();
+			}
+			
+			private void setResume(int test, int step) {
+				resumeTest = test;
+				resumeStep = step;
+			}
+			
+			protected void openTracePressed() {
+				if (sw.getMode().isFree()) {
+					FileDialog trace = new FileDialog(getShell());
+					trace.setFilterExtensions(new String [] {"*.json", "*.*"});
+					trace.setText("Trace");
+					String dir = trace.open();
+					if (dir != null) {
+						loadedTrace = loadTrace(dir)? Paths.get(dir).getFileName().toString() : loadedTrace;
+						updateUI();
+					}
+				}
+			}
+			
+			private boolean loadTrace(String path) {
+				try {
+					Map<String,Object> plan = TestPlanReader.loadPlan(path);
+					List<Map<String,Object>> tests = TestPlanReader.getTests(plan);
+					
+					tests.removeIf(test -> !TestPlanReader.hasTrace(test)); 
+					
+					if(tests.isEmpty()) {
+						MessageDialog.openError(shell, path, "There are no available Traces");
+						return false;
+					}
+					
+					loadedTests = tests; 
+					removeAutoBreakpoints();
+					setResume(-1, 0);
+		
+					
+					
+				} catch (IOException e) {
+					MessageDialog.openError(shell, path, "Traces could not be loaded");
+					return false;
+				}
+				
+				return true;
+				
+			}
+			
+			protected void playTrace() {
+				if(sw.isUserBoth()) {
+					MessageDialog.openInformation(shell, PLUGIN_NAME, "Trace playback requires playing ENV or SYS");
+					return;
+				}
+				
+				if(loadedTests == null || loadedTests.isEmpty()) {
+					return;
+				}
+				
+				if(resumeTest == -1) {
+					failedTests.clear();
+				}
+				
+				int startTest = resumeTest > 0 ? resumeTest : 0;
+				int startStep = resumeStep > 0 ? resumeStep : 0;
+				setResume(-1, 0);
+				
+				
+				for(int i = startTest; i<loadedTests.size(); i++) {
+					int from = (i == startTest) ? startStep : 0;
+					
+					prepareTest(i, from);
+					
+					List<String> steps = TestPlanReader.traceToExpression(loadedTests.get(i));
+					
+					RunOutcome outcome = playSingleTrace(steps, from, steps.size());
+					
+					if(handleStop(i, outcome, steps)) {
+						return;
+					}
+					
+				}
+				
+				finishRun();
+
+			}
+			
+			
+			private void prepareTest(int test, int from) {
+				if(from == 0) {
+					processAndUpdateOptions(sw.reset());
+					setAutoBreakpoints(loadedTests.get(test));
+				}
+			}
+			
+			private void finishRun() {
+				refreshUI();
+				removeAutoBreakpoints();
+				MessageDialog.openInformation(shell, PLUGIN_NAME, "Finished " + loadedTests.size() + " traces, "
+						+  (failedTests.size() > 0 ? (failedTests.size() + " failed: " + String.join(", ", failedTests)) : ("all passed")));
+				
+				failedTests.clear(); 
+			}
+			
+			private boolean handleStop(int test, RunOutcome outcome, List<String>steps) {
+				String testName = TestPlanReader.getName(loadedTests.get(test));
+			
+				if(outcome.status() == RunOutcome.Status.PASSED) {
+					return false; 
+				}
+				
+				int fail = outcome.step();
+				
+				if(outcome.status() == RunOutcome.Status.BREAKPOINT) {
+					
+					refreshUI();
+					
+					if(autoBreakpoints.containsKey(outcome.breakpoint().getId())) {
+						MessageDialog.openError(shell, PLUGIN_NAME, 
+								testName + " has an error at step " + (fail+1) 
+								+ "\nthrough automated Breakpoint: " + autoBreakpoints.get(outcome.breakpoint().getId()));
+						
+						failedTests.add(testName);
+					}else {
+					
+						MessageDialog.openInformation(shell, PLUGIN_NAME, 
+							"Breakpoint reached in " + testName +", step " + (fail+1));
+					
+					}
+					
+					if((fail+1) >= steps.size()) {
+						setResume(test+1, 0);
+					}else {
+						setResume(test, fail+1);
+					}
+					updateUI();
+				
+					return true; 
+				}
+				
+				
+				refreshUI();
+					
+				MessageDialog.openError(shell, PLUGIN_NAME, 
+						testName + " has an error at step " + (fail+1));
+					
+				setResume(test+1, 0);
+					
+				updateUI();
+					
+				failedTests.add(testName);
+				
+				return true;
+				
+			}
+			
+			private RunOutcome playSingleTrace(List<String> steps, int start, int end) {
+				int i = start >= 0 ? start : 0;
+				
+				for(; i < end; i++) {
+					BDD step = null;
+					try {	
+						step = TestPlanReader.toBDD(steps.get(i));
+						IOptionsReply reply = sw.doEnvStep(step, true);
+								
+						processAndUpdateOptions(reply);
+								
+						if(sw.isDeadlock()) {
+							return RunOutcome.deadlock(i);
+						}
+						
+						IBreakpoint breakpoint = checkBreakpoints();
+						if(breakpoint != null) {
+							return RunOutcome.breakpoint(i, breakpoint);
+						}
+							
+					} catch (IOException | CoreException | IllegalStateException e) {
+						return RunOutcome.error(i);
+					}finally {
+						if(step != null) {
+							step.free();
+						}
+					}
+				}
+					
+				return RunOutcome.passed();
+				
+			}
+			
+			
+			private IBreakpoint checkBreakpoints() {
+				sw.updateBreakpoints();
+				
+				for(IBreakpoint breakpoint : bpList) {
+					if(breakpoint.eval().isTrue()) {
+						return breakpoint;
+					}
+				}
+				
+				return null;
+				
+			}
+			
+			private void setAutoBreakpoints(Map<String,Object> test) {
+				removeAutoBreakpoints();
+				
+				List<String> breakpoints = TestPlanReader.getBreakpointExpressions(test);
+				
+				for(String element : breakpoints) {
+					addAutoBreakpoints(element);
+				}
+				
+				updateBreakpoints();
+			}
+			
+			private void addAutoBreakpoints(String expression) {
+				sw.addNewBreakpoint();
+				int id = sw.getBreakpointsList().getLast().getId();
+				sw.replaceBreakpoint(id, expression);
+				
+				autoBreakpoints.put(id, expression);
+			}
+			
+			private void removeAutoBreakpoints() {
+				ArrayList<Integer> removeList = new ArrayList<>();
+				
+				for(IBreakpoint breakpoint : sw.getBreakpointsList()) {
+					if(autoBreakpoints.containsKey(breakpoint.getId())) {
+						removeList.add(breakpoint.getId());
+					}
+				}
+				
+				for(int element : removeList) {
+					sw.removeBreakpoint(element);
+				}
+				
+				autoBreakpoints.clear();
+				postBpRemoval();
+				
+				
+			}
+			
+			private boolean hasActiveTrace() {
+				if(loadedTests != null && resumeTest >= 0 && resumeTest <= loadedTests.size()
+						&& sw.getMode().isFree() && !sw.isUserBoth()) {
+					return true;
+				}
+				
+				return false;
+			}
+			
+			private void nextTraceStep() {
+				if(resumeTest >= loadedTests.size()) {
+					setResume(-1, 0);
+					finishRun();
+					return;
+				}
+				
+				int test = resumeTest;
+				int step = resumeStep; 
+				setResume(-1, 0);
+				
+				List<String> steps = TestPlanReader.traceToExpression(loadedTests.get(test));
+				prepareTest(test, step);
+				
+				RunOutcome outcome = playSingleTrace(steps, step, step + 1);
+				
+				if(handleStop(test, outcome, steps)) {
+					return;
+				}
+				
+				if(step+1 < steps.size()) {
+					setResume(test, step+1);
+				}else {
+					setResume(test+1, 0);
+				}
+				
+				refreshUI();
+			}
+			
+			//----------------------------------------------//
 
 			private boolean loadLog(String path) {
 				// Prompt creation of new log
@@ -342,8 +729,11 @@ public class ControllerWalkerAction extends SyntechAction<ControllerWalkerAction
 			protected void skipToEnd() {
 				while (!sw.isRouteEnd()) {
 					okPressed();
+					
 				}
 			}
+			
+		
 
 			private boolean checkReachability(int bpId) {
 				return sw.isReachable(bpId);
