@@ -89,7 +89,28 @@ abstract class AbstractWalker {
 
 	}
 
-	protected void resetFullState() {
+	//implementation attempt 1: validate logs with env input and sys output. 
+	public boolean checkTransition(BDD prev, BDD env, BDD sys) {
+		
+		BDD succ = getSuccessor(prev, env);
+		BDD result = succ.and(sys);
+		boolean valid = !result.isZero();
+		succ.free();
+		result.free();
+		
+		return valid; 
+	}
+	
+	public BDD getSuccessor(BDD prev, BDD env) {
+		BDD succ =  engine.getSuccessor(prev);
+		BDD result = succ.and(env);
+		
+		succ.free();
+		return result;
+	}
+	//------------------------------------------------------------------//
+	
+ 	protected void resetFullState() {
 		engine.getFullState().reset();
 	}
 

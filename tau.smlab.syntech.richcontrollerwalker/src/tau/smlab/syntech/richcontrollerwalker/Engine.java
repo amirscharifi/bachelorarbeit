@@ -117,7 +117,12 @@ final class Engine {
 		copy.successors = fullState.successors.id();
 		return copy;
 	}
-
+	
+	//implementation attempt 1: validate logs with env input and sys output. 
+	BDD getSuccessor(BDD element) {
+		return ctrl.succ(element);
+	}
+	//-------------------------------------------------------//
 
 
 	class FullState {

@@ -36,12 +36,18 @@ import org.eclipse.core.resources.IFile;
 
 import net.sf.javabdd.BDD;
 import tau.smlab.syntech.richcontrollerwalker.History.RouteItem;
+import tau.smlab.syntech.richcontrollerwalker.bdds.BddUtil;
 import tau.smlab.syntech.richcontrollerwalker.options.IOptionsReply;
+import tau.smlab.syntech.richcontrollerwalker.util.Mod;
 import tau.smlab.syntech.richcontrollerwalker.util.Mode;
 import tau.smlab.syntech.richcontrollerwalker.util.Modules;
 import tau.smlab.syntech.richcontrollerwalker.util.Preferences;
 
 public class SymbolicWalker extends AbstractWalker {
+	//implementation attempt 1
+	private int firstErrorIndex = -1;
+	private String errorMassage;
+	//-------------------------//
 
 	public SymbolicWalker(final PrintStream out, final IFile specFile, final Modules userModule,
 			final Preferences preferences) throws IOException {
@@ -101,6 +107,10 @@ public class SymbolicWalker extends AbstractWalker {
 	public IOptionsReply startLogWalk(final String path) {
 		requireFreeMode();
 		final List<BDD> loadedRoute = loadLogRoute(path);
+		
+		//implementation attempt 1
+		firstErrorIndex = checkLoadedRoute(loadedRoute);
+		
 		return loadedRoute.isEmpty() ? IOptionsReply.emptyOptions() : loadLogWalk(loadedRoute);
 	}
 
@@ -117,6 +127,52 @@ public class SymbolicWalker extends AbstractWalker {
 		flushPrints();
 		return IOptionsReply.RouteOption(getNextRouteState());
 	}
+	
+	//implementation attempt 1: validate logs with env input and sys output. 
+	private int checkLoadedRoute(final List<BDD> loadedRoute) {
+		errorMassage = "";
+		for(int i=1; i<loadedRoute.size(); i++) {
+			BDD line = loadedRoute.get(i);
+			BDD env = line.exist(BddUtil.getVarsByModule(Mod.SYS).toVarSet());
+			BDD sys = line.exist(BddUtil.getVarsByModule(Mod.ENV).toVarSet());
+			
+			if(!checkTransition(loadedRoute.get(i-1), env, sys)) {
+				
+				BDD validSys = getSuccessor(loadedRoute.get(i-1), env).exist(BddUtil.getVarsByModule(Mod.ENV).toVarSet());
+				
+				errorMassage = "Error in Log-Line: " + (i+1) + ":\n"
+				+ "Input: " + env.toString() 
+				+ "\nExpected Output: " + sys.toString()
+				+ "\nValid Outputs: " + validSys.toString();
+				
+				System.err.println(errorMassage);
+				env.free();
+				sys.free();
+				validSys.free();
+				return i+1;
+			}
+			
+			env.free();
+			sys.free();
+		}
+		
+		
+		System.out.println("Testing successfull!");
+		return -1;
+	}
+	
+	public int getFirstErrorIndex() {
+		return firstErrorIndex;
+	}
+	
+	public int getCurrentRouteIndex() {
+		return getStepIndexInRoute();
+	}
+	
+	public String getErrorMassage() {
+		return errorMassage; 
+	}
+	//---------------------------------------------------------------------------------//
 
 	public IOptionsReply startReachability(final int bpId) {
 		requireFreeMode();
@@ -223,6 +279,30 @@ public class SymbolicWalker extends AbstractWalker {
 		flushPrints();
 		return isDeadlock() ? IOptionsReply.emptyOptions() : prepareAndGetSteps();
 	}
+	
+	//---------- attempt 4 ----------------// 
+	
+	public IOptionsReply doEnvStep(BDD env, boolean chooseSys) {
+		requireNoDeadlock();
+		requireFreeMode();
+		if (!isUserTurn()) {
+			throw new IllegalStateException("user cannot move when it is the engine's turn.");
+		}
+		saveFullState();
+		
+		handleStep(env.id());
+		
+		if (chooseSys && !isDeadlock() && !isUserBoth()) {
+			handleStep(getRandomMove());
+		}
+		
+		flushPrints();
+		return isDeadlock() ? IOptionsReply.emptyOptions() : prepareAndGetSteps();
+		
+	}
+	
+	
+	//-------------------------------------//
 	
 	private void handleStep(BDD step) {
 		printFreeStep(step);

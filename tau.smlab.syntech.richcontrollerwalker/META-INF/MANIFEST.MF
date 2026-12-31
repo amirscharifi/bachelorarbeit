@@ -18,5 +18,6 @@ Export-Package: tau.smlab.syntech.richcontrollerwalker,
  tau.smlab.syntech.richcontrollerwalker.bdds,
  tau.smlab.syntech.richcontrollerwalker.filters,
  tau.smlab.syntech.richcontrollerwalker.options,
- tau.smlab.syntech.richcontrollerwalker.util
+ tau.smlab.syntech.richcontrollerwalker.util,
+ tau.smlab.syntech.richcontrollerwalker.testplan
 Automatic-Module-Name: tau.smlab.syntech.richcontrollerwalker
